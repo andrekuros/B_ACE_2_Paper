@@ -152,7 +152,7 @@ def fig_missile(d: dict[str, Any]) -> None:
         color=MUTED,
         ls="--",
         lw=1.2,
-        label="B-ACE 2.0 missile (25 kft)",
+        label="Legacy missile (25 kft)",
     )
     ax[0].axhline(1.0, color=MUTED, lw=0.6)
     ax[0].set_xlabel("time of flight (s)")
@@ -239,7 +239,7 @@ def fig_wez_validation(d: dict[str, Any]) -> None:
                         break
                 if p50 is not None and rm < 50:
                     ratios[f"{model}|{alt:.0f}|{asp}"] = {"p50": p50, "rmax": rm, "ratio": p50 / rm}
-            ax.set_title(f"{'Generic' if model == 'generic_mraam' else 'B-ACE 2.0'} missile, {alt/1000:.0f} kft", fontsize=8)
+            ax.set_title(f"{'Generic' if model == 'generic_mraam' else 'Legacy'} missile, {alt/1000:.0f} kft", fontsize=8)
             if c_i == 0:
                 ax.set_ylabel("hit rate")
             if r == 1:
@@ -302,13 +302,14 @@ def fig_pk(cross: dict[str, Any], ablation: dict[str, Any]) -> None:
     # ablation hit rate & draws by condition
     conds = list(ablation["conditions"])
     P = ablation["pilots"]
+    # no_datalink is missile_support=launch: perfect updates, not support removed.
     labels = {
         "full": "Full model",
-        "no_datalink": "No datalink",
+        "no_datalink": "Perfect updates",
         "no_warning": "No missile warning",
-        "constant_speed": "No energy loss",
-        "legacy_missile": "2.0 missile",
-        "bace_2_0": "B-ACE 2.0 physics",
+        "constant_speed": "Constant speed",
+        "legacy_missile": "Legacy missile",
+        "bace_2_0": "Legacy stack",
     }
     hit = [np.mean([ablation[c][f"{b}|{r}"]["blue_shots"]["hit_rate"] for b in P for r in P]) for c in conds]
     lose = [np.mean([ablation[c][f"{b}|{r}"]["kills"][0] + ablation[c][f"{b}|{r}"]["deaths"][0] for b in P for r in P]) for c in conds]
@@ -317,7 +318,7 @@ def fig_pk(cross: dict[str, Any], ablation: dict[str, Any]) -> None:
     ax[1].barh(y - 0.18, np.asarray(lose) / 2, height=0.34, color=ORANGE, label="aircraft lost / episode / side")
     ax[1].set_yticks(y, [labels[c] for c in conds])
     ax[1].set_xlim(0, 1)
-    ax[1].set_title("Same pilots, different physics")
+    ax[1].set_title("One change at a time")
     ax[1].legend(loc="upper center", bbox_to_anchor=(0.45, -0.1), ncol=2, fontsize=7)
     ax[1].grid(axis="y", visible=False)
     NUM["ablation_hit"] = dict(zip(conds, map(float, hit)))
@@ -363,7 +364,7 @@ def fig_landscape(d: dict[str, Any]) -> None:
     ds, lb = d["d_shot"], d["l_break"]
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.0), sharey=True)
     cmap = diverging()
-    for ax, c, title in zip(axes, ("bace_2_0", "full"), ("B-ACE 2.0 physics", "Full model")):
+    for ax, c, title in zip(axes, ("bace_2_0", "full"), ("Legacy stack", "Full model")):
         G = np.array([[x["net"] for x in row] for row in d[c]])
         H = np.array([[x["hit_rate"] for x in row] for row in d[c]])
         ax.imshow(G, origin="lower", cmap=cmap, vmin=-1, vmax=1, aspect="auto")

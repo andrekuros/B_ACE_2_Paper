@@ -33,7 +33,7 @@ Angelo Passaro$^{2}$\\[0.6em]
 \small $^{2}$Institute for Advanced Studies (IEAv), S\~{a}o Jos\'{e} dos Campos, Brazil\\
 \small $^{3}$University of Central Florida, Orlando, FL, USA
 }
-\date{November 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -42,12 +42,14 @@ Angelo Passaro$^{2}$\\[0.6em]
 \begin{abstract}
 \noindent
 Research on beyond-visual-range (BVR) air combat with learning agents depends on simulators that are rarely shareable, and open environments often trade physical grounding for speed.
-B-ACE~2.0 is an open BVR environment whose physics is built only from open literature: the U.S.\ Standard Atmosphere, a notional boost--sustain medium-range missile with Mach-dependent drag, proportional navigation, datalink and active seeker, aircraft energy, a radar-warning cue, and a weapon engagement zone (WEZ) table computed by flying that missile.
-A Rust core runs about $\BenchFullOne$ thousand decisions per second per CPU thread, serves Python through PettingZoo and an in-process vectorized environment, and compiles to WebAssembly for the B-ACE Lab, a browser tool to simulate, evaluate and inspect engagements without installing anything.
-Three studies show what the added physics buys.
-First, against a defending target the hit rate falls from $\PkLow$ at $0.35\,R_{\max}$ to under $0.03$ beyond $0.75\,R_{\max}$, and the physics decides which tactic is best: under the earlier B-ACE~2.0 physics the FSM thresholds of our previous draft rank first among four scripted pilots, with the full model they rank third, and the missile warning alone triples the hit rate when removed.
-Second, a grid over shot range and break threshold has a dominant ``shoot at $R_{\max}$'' corner under the old physics and no winning cell under the new one.
-Third, independent PPO trained in about six CPU minutes against a mix of reference strikers defends far better than every scripted pilot---$\RLOneWinMin$--$\RLOneWinMax$ win rate in 1v1 against the three strikers with at most $\RLOneLoseMax$ losses, versus at most $\ScriptedOneWinMax$ for scripted defenders---and the shot log shows that different seeds discover two distinct defences: closing to a high-probability first shot, or a long first shot that forces the striker defensive followed by shots into its tail.
+B-ACE~2.0 is an open BVR environment whose physics is built only from open literature: the U.S.\ Standard Atmosphere, a notional boost--sustain medium-range missile with Mach-dependent drag, proportional navigation, datalink and an active seeker, aircraft energy, a radar-warning cue, and a weapon engagement zone (WEZ) table computed by flying that missile.
+A Rust core runs about $\BenchFullOne$ thousand decisions per second on one CPU thread with the full model and $\BenchOldOne$ thousand with the legacy stack, serves Python through PettingZoo and an in-process vectorized environment, and compiles to WebAssembly for the B-ACE Lab.
+Against a defending target the hit rate falls from $\PkLow$ at $0.35\,R_{\max}$ to under $0.03$ beyond $0.75\,R_{\max}$ ($\PkShots$ shots).
+The same four scripted pilots change rank only for the legacy stack as a whole---kinematic missile, constant speed, launch-locked support, and missile warning off: its FSM thresholds rank first there and third under the full model.
+Removing the warning raises the hit rate from $\HitFull$ to $\HitNoWarn$; perfect midcourse updates leave the aggregate unchanged.
+A grid over shot range and break threshold scores $+\LandOldBest$ net exchange at $R_{\max}$ under the legacy stack and has no positive-exchange cell under the full model (100 duels per cell).
+Independent PPO on the full model, three seeds and $4{\times}10^6$ decisions, is a case study on its training opponents: 1v1 win rates are \RLOneWinRangeAgg{} against Aggressive, \RLOneWinRangeBal{} against Balanced and \RLOneWinRangeCon{} against Conservative, with losses at most $\RLOneLoseMax$, against at most $\ScriptedOneWinMax$ for these scripted defenders.
+That run is not repeated on the legacy stack.
 All code, data and the studies' scripts are public.
 \end{abstract}
 
@@ -58,13 +60,13 @@ B-ACE~1.0 filled part of that gap with a Godot environment, Gymnasium and Pettin
 The first B-ACE~2.0 release moved the simulator to Rust for speed, but kept a constant-speed, two-dimensional missile and an analytic envelope.
 With that model every shot inside the envelope hits, so the decisive BVR trade-off---shoot early and risk a miss, or close in and risk being shot---is absent, and conclusions drawn in the simulator may not transfer.
 
-This paper presents the physics release of B-ACE~2.0 and asks a practical question for anyone choosing an environment: \emph{does the added physical grounding change what we would conclude about tactics and learning?}
+This paper presents the physics release of B-ACE~2.0 and asks whether the added physical grounding changes what we would conclude about tactics. A PPO case study then asks whether a learned defender can beat the scripted pilots on one asymmetric task under the full model.
 Our contributions:
 \begin{itemize}
 \item \textbf{Open-literature physics.} A notional generic medium-range missile, standard atmosphere, aircraft energy, datalink and missile-warning models, each traced to a public source in a provenance document so the environment can be shared without restriction on doctrine or system data (\cref{sec:physics}).
-\item \textbf{A fly-out WEZ.} The envelope agents observe is a table generated by flying the same missile code the simulator runs, kept in sync by a test, and validated against launched missiles within $\WezRatioLo$--$\WezRatioHi$ (\cref{sec:wez}).
+\item \textbf{A fly-out WEZ.} The envelope agents observe is a table generated by flying the same missile code the simulator runs and kept in sync by a test. On non-manoeuvring targets inside the $50\,\mathrm{NM}$ radar limit, the empirical 50\% hit range is $\WezRatioLo$--$\WezRatioHi$ of tabulated $R_{\max}$ (\cref{sec:wez}).
 \item \textbf{The B-ACE Lab.} The simulator compiled to WebAssembly with a browser interface for scenarios, cross-play evaluation with confidence intervals, WEZ validation, FSM search and replay (\cref{sec:lab}).
-\item \textbf{Three studies} with all scripts and data: hit probability and physics ablation (\cref{sec:study1}), a tactics landscape (\cref{sec:study2}), and learned defence against scripted strikers (\cref{sec:study3}).
+\item \textbf{Three studies} with all scripts and data: hit probability and a physics ablation that includes the legacy stack (\cref{sec:study1}), a tactics landscape (\cref{sec:study2}), and a PPO defence case study against the strikers used in training (\cref{sec:study3}).
 \end{itemize}
 
 \section{Related work}
@@ -99,7 +101,7 @@ B-ACE 2.0 & Rust in-process & PZ + vector env & 1~Hz (20~Hz physics) & 3-D, ener
 \Cref{fig:arch} shows the crates.
 \texttt{bace-core} integrates aircraft at $20\,\mathrm{Hz}$ and missiles at $100\,\mathrm{Hz}$; an agent decision is repeated for one simulated second.
 Observations are a flat vector (own ship 9 values, 13 per enemy, 6 per ally) that includes, for every track, both sides' $R_{\max}$ and no-escape range $R_{\mathrm{NEZ}}$.
-Actions are heading change, flight level, load factor and fire, continuous or as \texttt{MultiDiscrete}$[2,5,5]$.
+Continuous actions are heading change, flight level, load factor and fire. Learned policies instead use \texttt{MultiDiscrete}$[2,5,5]$: fire, flight level and turn.
 Each episode returns an outcome with a \emph{shot log}: for every missile of both teams, the launch range, the shooter's $R_{\max}$ and $R_{\mathrm{NEZ}}$ at launch, altitudes, target aspect, A-pole, F-pole, time of flight and result (hit or miss cause).
 All studies below are built on that log.
 
@@ -154,7 +156,7 @@ Seeker, fuze & $10\,\mathrm{NM}$, $\pm45^\circ$; $12\,\mathrm{m}$; max flight $1
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\linewidth]{figures/missile.pdf}
-\caption{Fly-outs from a $600\,\mathrm{kt}$ shooter against a head-on target $30\,\mathrm{NM}$ away. Left: Mach number (dashed: the constant-speed B-ACE~2.0 missile). Right: lofted trajectories.}
+\caption{Fly-outs from a $600\,\mathrm{kt}$ shooter against a head-on target $30\,\mathrm{NM}$ away. Left: Mach number (dashed: the constant-speed legacy missile). Right: lofted trajectories.}
 \label{fig:missile}
 \end{figure}
 
@@ -171,7 +173,7 @@ Both are searched by fly-out over shooter and target altitude ($5$--$45\,\mathrm
 Head-on co-altitude $R_{\max}$ grows from $\RmaxFive$ to $\RmaxFortyFive\,\mathrm{NM}$ between $5$ and $45\,\mathrm{kft}$, and tail-chase $R_{\max}$ is a quarter to two-fifths of head-on (\cref{fig:weztable}).
 The only empty cell is a $5\,\mathrm{kft}$ shooter against a target $40{,}000\,\mathrm{ft}$ higher, where no scanned range hits.
 Firing one missile per case at a non-manoeuvring target (\cref{fig:wezval}) puts the outer $50\%$ hit range at $\WezRatioLo$--$\WezRatioHi$ of the table's $R_{\max}$ in every cell the $50\,\mathrm{NM}$ radar allows us to test.
-The B-ACE~2.0 missile, by contrast, hits at the same ranges at every altitude while its analytic envelope varies with altitude.
+The legacy missile, by contrast, hits at the same ranges at every altitude while its analytic envelope varies with altitude.
 
 \begin{figure}[!htbp]
 \centering
@@ -183,7 +185,7 @@ The B-ACE~2.0 missile, by contrast, hits at the same ranges at every altitude wh
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\linewidth]{figures/wez_validation.pdf}
-\caption{Hit rate against launch range for a non-manoeuvring target ($n=30$ per point); dotted lines are the $R_{\max}$ agents observe. Top: generic missile. Bottom: B-ACE~2.0 missile and envelope. Head-on tests stop at $48\,\mathrm{NM}$ (radar range).}
+\caption{Hit rate against launch range for a non-manoeuvring target ($n=30$ per point); dotted lines are the $R_{\max}$ agents observe. Top: generic missile. Bottom: legacy missile and envelope. Head-on tests stop at $48\,\mathrm{NM}$ (radar range).}
 \label{fig:wezval}
 \end{figure}
 
@@ -218,19 +220,22 @@ $R_{\max}$ is therefore an upper bound against a cooperative target, not a predi
 
 \paragraph{Cross-play.}
 \Cref{fig:cross} gives net exchange (kills minus losses per episode) with win and loss rates.
-Most duels are draws ($\DrawFull$ of episodes) because both pilots defend.
-In 1v1 Balanced has the best mean exchange against the field ($\CrossBal$); in 2v2 Conservative edges it ($\CrossTwoCon$ vs $\CrossTwoBal$) and beats it head-to-head, while Balanced beats Aggressive: no pilot dominates.
+Most 1v1 duels are draws ($\DrawFull$ of episodes) because both pilots defend; the 2v2 draw rate is 78\%.
+In 1v1 Balanced has the best mean exchange against the field ($\CrossBal$); in 2v2 the row means are $\CrossTwoCon$ for Conservative and $\CrossTwoBal$ for Balanced, and Conservative beats Balanced head-to-head, while Balanced beats Aggressive. No pilot dominates. Cell intervals are in the released JSON; several 1v1 intervals include zero.
 
 \paragraph{Ablation.}
-We rerun the 1v1 matrix with one element removed at a time (\cref{fig:pk}, right).
-Removing the missile warning nearly triples the hit rate ($\HitFull\to\HitNoWarn$) and losses; keeping speed constant lets targets out-run more missiles ($\HitConst$); turning datalink support into perfect updates changes individual episodes but not the aggregates, because defending targets defeat missiles kinematically.
-Under the complete B-ACE~2.0 physics the hit rate is $\HitOld$ and the ranking of the same four pilots changes: FSM-B1 ranks first and Balanced third, the reverse of the full model.
-A tactic tuned in the simpler model would be a poor tactic in the richer one.
+We rerun the 1v1 matrix with one change at a time (\cref{fig:pk}, right).
+Removing the missile warning raises the hit rate from $\HitFull$ to $\HitNoWarn$ and losses per side from 0.20 to 0.56.
+Constant aircraft speed lowers the hit rate to $\HitConst$.
+Replacing track-gated datalink with perfect updates until the seeker activates leaves the aggregate hit rate unchanged, because defending targets defeat missiles kinematically.
+The legacy missile alone leaves Balanced ranked first.
+The legacy stack combines that missile with launch-locked support, constant speed and missile warning off. Its hit rate is $\HitOld$, and the ranking reverses: FSM-B1 first, Balanced third.
+A tactic tuned on that stack would rank differently under the full model. The reversal belongs to the stack, not to the missile swap alone.
 
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\linewidth]{figures/pk_and_ablation.pdf}
-\caption{Left: hit rate against launch range as a fraction of the shooter's $R_{\max}$, all scripted 1v1 duels (Wilson 95\% band); diamonds mark each pilot's median shot. Right: the same pilot matrix with one physical element removed at a time.}
+\caption{Left: hit rate against launch range as a fraction of the shooter's $R_{\max}$, all scripted 1v1 duels (Wilson 95\% band); diamonds mark each pilot's median shot. Right: the same pilot matrix with one change at a time. ``Perfect updates'' replaces track-gated datalink; it does not remove it.}
 \label{fig:pk}
 \end{figure}
 
@@ -245,8 +250,8 @@ A tactic tuned in the simpler model would be a poor tactic in the richer one.
 \label{sec:study2}
 
 To see how physics shapes the space of tactics, blue pilots sweep $d_{\mathrm{shot}}\in[0.3,1.1]$ and $l_{\mathrm{break}}\in[1.0,2.2]$ (fixed $l_{\mathrm{crank}}=1.5$) against Balanced, $100$ duels per cell (\cref{fig:land}).
-Under B-ACE~2.0 physics the landscape has a clear optimum: shoot at $R_{\max}$ and break early ($+\LandOldBest$ net exchange, every shot hits); shooting late with an early break loses every engagement.
-Under the full model no cell has a positive exchange; the best is to avoid trading, and hits appear only with short shots and late breaks.
+Under the legacy stack the best cell shoots at $R_{\max}$, breaks at the earliest threshold, scores $+\LandOldBest$ net exchange, and every shot in that cell hits. Six further cells are positive, all with a shot at $0.7\,R_{\max}$ or beyond.
+Under the full model no cell has a positive exchange, and the best cell has exchange zero. Hit rates above one half occur only for shots at $0.4$--$0.5\,R_{\max}$ with a late break ($l_{\mathrm{break}}\ge 1.8$).
 Within this two-parameter family Balanced is close to unexploitable, which is exactly the situation where a richer policy class---learning---has something to add.
 
 \begin{figure}[!htbp]
@@ -264,8 +269,9 @@ Blue defends its point against red strikers flying the reference pilots (the \em
 Passivity is not safe here: a striker that is not engaged reaches its target.
 We train independent PPO~\cite{schulman2017ppo,dewitt2020ippo} with shared weights, one actor--critic per aircraft observation, on the Rust vector environment: factored categorical heads for fire, flight level and turn, $2{\times}256$ tanh layers, running observation normalisation, rollouts of 64 decisions over 64 parallel games, 4 epochs, minibatch 2048, $\gamma=0.995$, $\lambda=0.95$, clip $0.2$, entropy $0.01$, Adam $3{\times}10^{-4}$ annealed to zero, rewards scaled by $0.1$ (\cref{tab:hp}).
 Each update mixes four opponents (Duck, a non-manoeuvring striker, and the three reference pilots, 16 games each).
-Runs last $4{\times}10^6$ agent decisions (summed over a team's aircraft) ($\RLTimeOne$ minutes for 1v1 on two CPU threads); a checkpoint every $\approx10^5$ steps is scored on 48 validation episodes per reference striker (seeds disjoint from training and test) and the best mean (win$-$loss) is kept.
-We report three seeds per size on 200 held-out episodes per opponent---the same seeds as the scripted baselines---with the stochastic policy as trained (greedy decoding never fires because the policy fires by sampling a low per-step probability).
+Runs last $4{\times}10^6$ agent decisions (summed over a team's aircraft). The three 1v1 seeds took 336, 348 and 770~s on two CPU threads. A checkpoint every $\approx10^5$ steps is scored on 48 validation episodes per reference striker (seeds disjoint from training and test) and the best mean (win$-$loss) is kept.
+We report three seeds per size on 200 held-out episodes per opponent---the same seeds as the scripted baselines---using the stochastic policy. On these checkpoints greedy decoding never fires: the fire head is a low per-step probability, and argmax does not select it.
+Training and evaluation use the full model only.
 
 \begin{table}[!htbp]
 \centering
@@ -290,7 +296,7 @@ Budget & $4{\times}10^6$ agent decisions; checkpoint selection on validation see
 \Cref{fig:rlcurve} shows all runs learning the Duck within $10^5$ decisions and the reference strikers after about $10^6$; training performance is noisy, which is why checkpoints are chosen on validation seeds.
 On held-out episodes (\cref{fig:rleval}) the 1v1 defenders win \RLOneWinRangeAgg{} of engagements against Aggressive, \RLOneWinRangeBal{} against Balanced and \RLOneWinRangeCon{} against Conservative (ranges over seeds), losing at most $\RLOneLoseMax$.
 The best scripted defender wins at most $\ScriptedOneWinMax$ against any of them, and most scripted defences end in draws.
-2v2 is harder: the same budget is shared by two aircraft and a win requires downing both strikers; the three seeds win \RLTwoWinRangeBal{} against Balanced (mean $\RLTwoWinBal$) with at most $\RLTwoLoseMax$ losses, against at most $\ScriptedTwoWinMax$ for scripted pairs.
+2v2 is harder: the same budget is shared by two aircraft and a win requires downing both strikers; the three seeds win \RLTwoWinRangeBal{} against Balanced (mean $\RLTwoWinBal$). The largest seed loss is 0.075, against at most $\ScriptedTwoWinMax$ for scripted pairs.
 Seed-to-seed spread in 2v2 is large, which we report rather than tune away.
 
 \paragraph{What the agents learned.}
@@ -324,9 +330,9 @@ This second defence exploits the scripted striker's predictable return to its mi
 
 \section{Performance}
 
-The Rust batch runner reaches $\BenchFullOne$ thousand decisions per second on one thread with the full model and $\BenchOldOne$ thousand with B-ACE~2.0 physics; the missile's $100\,\mathrm{Hz}$ integration and table lookups account for the difference.
-These numbers are from a two-thread cloud machine, the same one that trained every policy in this paper; \texttt{python -m bace.studies bench} reproduces them on any host.
-PPO on the vector environment trains at about $\RLThroughput$ decisions per second on that machine, including the network.
+The Rust batch runner reaches $\BenchFullOne$ thousand decisions per second on one thread with the full model and $\BenchOldOne$ thousand with the legacy stack; the missile's $100\,\mathrm{Hz}$ integration and table lookups account for the difference.
+These one-thread figures were measured on the two-thread cloud machine that trained every policy in this paper. \texttt{python -m bace.studies bench} reproduces them on any host.
+PPO on the vector environment trains at about $\RLThroughput$ decisions per second on that machine, including the network, on CPU.
 
 \section{Reproducibility}
 
@@ -353,11 +359,14 @@ Scripted pilots manoeuvre horizontally.
 The WEZ has no minimum range.
 The missile warning is perfect and immediate.
 The learned defender is trained and tested against the same three reference pilots (with noise and spawn jitter); generalisation to other opponents and self-play are not studied here.
+The legacy stack used in the ablation turns missile warning off together with the kinematic missile, so the rank reversal is not identified with the missile alone.
+PPO is not retrained on that stack. Greedy decoding of the reported checkpoints does not fire.
 
 \section{Conclusions}
 
-B-ACE~2.0 now pairs a fast, open simulator with physics built entirely from public sources and a browser Lab that lets anyone inspect it.
-The added physics is not cosmetic: it makes hit probability depend on where in the envelope a shot is taken, it reorders scripted tactics, it removes the trivial ``shoot at $R_{\max}$'' optimum, and it leaves room for learning, where a small PPO defender outperforms every scripted pilot by learning when and how to shoot---either closing for a high-probability first shot or forcing the striker defensive first.
+B-ACE~2.0 pairs a fast, open simulator with physics built entirely from public sources and a browser Lab that lets anyone inspect it.
+Relative to the legacy stack, the full model makes hit probability depend on where in the envelope a shot is taken, reverses the ranking of the four scripted pilots only when that stack is restored as a whole, and removes the shoot-at-$R_{\max}$ cell that scored $+\LandOldBest$ net exchange.
+A PPO defender trained only on the full model, against the reference strikers, outscores those scripted pilots on the defend task, either by closing for a higher-probability first shot or by firing early and then shooting into the tail. That comparison does not vary the physics.
 The environment, its provenance document, every study script and the data behind each figure are public.
 
 \section*{Acknowledgements}
